@@ -1,0 +1,13 @@
+services:
+- type: web
+  name: sova-waf
+  runtime: docker
+  plan: free
+  healthCheckPath: /health
+  envVars:
+  - key: SOVA_SECRET_KEY
+    generateValue: true
+  - key: SOVA_API_KEY
+    generateValue: true
+  - key: SOVA_ADMIN_PASSWORD
+    generateValue: true

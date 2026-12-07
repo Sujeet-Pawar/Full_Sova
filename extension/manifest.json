@@ -1,0 +1,32 @@
+{
+  "manifest_version": 3,
+  "name": "SOVA-WAF",
+  "version": "1.0.0",
+  "description": "Inspect browser requests with the local SOVA engine. Media and JWT are not treated as attacks.",
+  "permissions": ["storage", "scripting", "webNavigation", "declarativeNetRequest"],
+  "host_permissions": ["<all_urls>", "http://127.0.0.1:8443/*", "http://localhost:8443/*"],
+  "background": { "service_worker": "background.js" },
+  "action": { "default_title": "SOVA-WAF", "default_popup": "popup.html" },
+  "options_page": "options.html",
+  "content_scripts": [
+    {
+      "matches": ["http://*/*", "https://*/*"],
+      "js": ["page_guard.js"],
+      "world": "MAIN",
+      "run_at": "document_start",
+      "all_frames": true
+    },
+    {
+      "matches": ["http://*/*", "https://*/*"],
+      "js": ["content.js"],
+      "run_at": "document_start",
+      "all_frames": true
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": ["page_guard.js"],
+      "matches": ["http://*/*", "https://*/*"]
+    }
+  ]
+}
