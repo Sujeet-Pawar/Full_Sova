@@ -102,17 +102,19 @@ def _tf_arch(cfg) -> dict:
     }
 
 
-def train_transformer_stage(split_records: dict, models_dir: Path | None = None) -> None:
+def train_transformer_stage(split_records: dict, models_dir: Path | None = None, *,
+                            initial_models: Path | None = None) -> list[float]:
     cfg = get_settings()
     models = models_dir or cfg.paths.resolve("models_dir")
     models.mkdir(parents=True, exist_ok=True)
     random.seed(cfg.seed)
     torch.manual_seed(cfg.seed)
-    arch = _tf_arch(cfg)
+    arch = (json.loads((initial_models / "arch.json").read_text())
+            if initial_models is not None else _tf_arch(cfg))
     seq = arch["seq"]
     train_b = [r for r in split_records["train"] if r["label"] == "benign"]
-    if cfg.fast_mode:
-        train_b = train_b[: min(len(train_b), 400)]
+    if cfg.fast_mode and initial_models is None:
+        train_b = random.sample(train_b, min(len(train_b), 400))
     model = TinyTransformer(
         dim=arch["dim"],
         layers=arch["layers"],
@@ -120,11 +122,16 @@ def train_transformer_stage(split_records: dict, models_dir: Path | None = None)
         ff=arch["ff"],
         seq=seq,
     )
-    opt = torch.optim.AdamW(model.parameters(), lr=cfg.model.lr, weight_decay=0.01)
+    learning_rate = cfg.model.lr
+    if initial_models is not None:
+        model.load_state_dict(torch.load(initial_models / "transformer.pt", map_location="cpu", weights_only=True))
+        learning_rate *= 0.1
+    opt = torch.optim.AdamW(model.parameters(), lr=learning_rate, weight_decay=0.01)
     device = "cpu"
     model.to(device)
     epochs = cfg.model.epochs_fast if cfg.fast_mode else cfg.model.epochs_full
     bs = cfg.model.batch_size
+    loss_history = []
     model.train()
     for _ in range(epochs):
         random.shuffle(train_b)
@@ -133,19 +140,26 @@ def train_transformer_stage(split_records: dict, models_dir: Path | None = None)
             ids = []
             for r in batch:
                 req = record_to_parsed(r)
-                ids.append(request_token_ids(req.method, req.path, req.query, req.body, seq))
-            x = torch.tensor(ids, dtype=torch.long, device=device)
+                ids.append(request_token_ids(req.method, req.path, req.query, req.body, seq, pad=False))
+            lengths = torch.tensor([len(row) for row in ids], device=device)
+            x = torch.tensor([row + [0] * (seq - len(row)) for row in ids], device=device)
             mask = torch.rand_like(x, dtype=torch.float) < cfg.model.mask_ratio
+            mask &= torch.arange(seq, device=device) < lengths[:, None]
+            if not mask.any():
+                continue
             masked = x.clone()
             masked[mask] = MASK_ID
             logits = model(masked)
-            loss = nn.functional.cross_entropy(logits[mask], x[mask]) if mask.any() else logits.sum() * 0
+            loss = nn.functional.cross_entropy(logits[mask], x[mask])
             opt.zero_grad()
             loss.backward()
             opt.step()
+            loss_history.append(loss.item())
     torch.save(model.state_dict(), models / "transformer.pt")
     (models / "arch.json").write_text(json.dumps(arch, indent=2), encoding="utf-8")
     (models / "tokenizer.json").write_text(json.dumps({"vocab": 256, "mask": MASK_ID, "seq": seq}), encoding="utf-8")
+
+    return loss_history
 
 
 def record_behavioral_score(record: dict) -> float:
@@ -154,7 +168,7 @@ def record_behavioral_score(record: dict) -> float:
     return heuristic_score(dict(snapshot)) if snapshot else 0.0
 
 
-def calibrate_and_fuse(split_records: dict, models_dir: Path | None = None) -> dict:
+def calibrate_and_fuse(split_records: dict, models_dir: Path | None = None, *, evaluation_dir: Path | None = None) -> dict:
     cfg = get_settings()
     models = models_dir or cfg.paths.resolve("models_dir")
     pipe = FeaturePipeline()
@@ -229,7 +243,7 @@ def calibrate_and_fuse(split_records: dict, models_dir: Path | None = None) -> d
     bands = cfg.fusion.default_bands
     fusion = {"weights": weights, "bands": bands, "hard_rule": cfg.fusion.hard_rule, "val_auc": auc}
     (models / "fusion.json").write_text(json.dumps(fusion, indent=2), encoding="utf-8")
-    eval_dir = cfg.paths.resolve("evaluation_dir")
+    eval_dir = evaluation_dir or cfg.paths.resolve("evaluation_dir")
     (eval_dir / "val_fusion.json").write_text(json.dumps({"auc": auc, "n": len(yv), "weights": weights}), encoding="utf-8")
     return fusion
 

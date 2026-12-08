@@ -107,3 +107,8 @@ def test_authorization_not_scanned_as_sqli():
     hits, _, hard = run_rules(req)
     assert not hard
     assert not any(h.rule_id.startswith("sqli") for h in hits)
+
+
+def test_shadow_file_and_similarly_named_asset():
+    assert engine.inspect("GET", "/files?path=/etc/shadow").action == "block"
+    assert not engine.inspect("GET", "/assets/etc/shadow.css").hard_rule

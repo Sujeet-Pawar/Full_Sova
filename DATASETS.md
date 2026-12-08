@@ -62,3 +62,9 @@ These are **packet or flow** datasets. They are useful for literature comparison
 | SOVA synthetic authentication controls | JWT bearer requests, OAuth and encoded inputs under controlled request labels | Keep these results separate from externally measured login risk. Count distinct templates and report false alarms by template. |
 
 For a combined evaluation, collect consented or controlled HTTP records with independent request labels and pseudonymous session history. Derive the pre-request rate and prior failures before each verdict. Keep related sessions together, hold out later sessions, fit with and without behaviour on the same data, and compare recall at a fixed false-positive budget. Do not join unrelated users or sessions across these datasets. Publish token-presence and token-shape summaries without credential values.
+
+### Reproducing the combined HTTP experiment
+
+The unified notebook groups generated requests by template and reserves the configured attack family for holdout. For CSIC it uses the original file labels (normal or anomalous) and deduplicates by method, original URL and body. It removes keys appearing under conflicting labels and excludes every normal-training key from the external normal test pool. Header-only differences collapse under this definition.
+
+With the default fast configuration and seed 42, the Isolation Forest fits on 3,072 generated and 2,000 CSIC normal requests. The unified notebook fine-tunes the Transformer from data/models on all 5,072 benign requests with one tenth of the configured learning rate. Fast-mode training from scratch samples up to 400 benign requests. Calibration and fusion use generated validation requests. The external test samples 200 normal and 200 anomalous requests from the CSIC test files. Its balanced class ratio and single legacy application limit how these metrics transfer to live traffic. The command-line training stages use the generated corpus alone.
